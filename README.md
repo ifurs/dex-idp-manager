@@ -153,7 +153,7 @@ With `auto`, the first configured method in this order is used:
 
 | method | variables |
 |:---|:---|
-| AppRole | `VAULT_APPROLE_ROLE_ID` and `VAULT_APPROLE_SECRET_ID` or `VAULT_APPROLE_SECRET_PATH` (file, e.g. from Vault Agent); `VAULT_APPROLE_MOUNT_POINT` (default `approle`) |
+| AppRole | `VAULT_APPROLE_ROLE_ID` and `VAULT_APPROLE_SECRET_ID` or `VAULT_APPROLE_SECRET_PATH` (file, e.g. from Vault Agent; both may be left out for roles with `bind_secret_id=false`); `VAULT_APPROLE_MOUNT_POINT` (default `approle`) |
 | Kubernetes | `VAULT_KUBERNETES_ROLE`; `VAULT_KUBERNETES_JWT_PATH` (default `/var/run/secrets/kubernetes.io/serviceaccount/token`); `VAULT_KUBERNETES_MOUNT_POINT` (default `kubernetes`) |
 | LDAP | `VAULT_LDAP_USERNAME`, `VAULT_LDAP_PASSWORD`; `VAULT_LDAP_MOUNT_POINT` (default `ldap`) |
 | Certificate | `VAULT_CERT`, `VAULT_CERT_KEY`; `VAULT_CERT_ROLE`; `VAULT_CERT_MOUNT_POINT` (default `cert`); needs TLS verification |

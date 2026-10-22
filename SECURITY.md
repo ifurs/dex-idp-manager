@@ -18,9 +18,13 @@ Every release is built by GitHub Actions from `main` after a pull request bumps 
 
 ```bash
 gh attestation verify dex-idp-manager_<version>_linux_amd64.tar.gz \
-  --repo ifurs/dex-idp-manager --signer-workflow ifurs/dex-idp-manager/.github/workflows/release.yml
+  --repo ifurs/dex-idp-manager \
+  --cert-identity https://github.com/ifurs/dex-idp-manager/.github/workflows/release.yml@refs/heads/main \
+  --source-ref refs/heads/main --deny-self-hosted-runners
 sha256sum --check --ignore-missing SHA256SUMS
 ```
+
+Pin the identity to `@refs/heads/main` as above: `--signer-workflow` alone accepts the workflow from any branch, so an attestation made by a modified `release.yml` on another branch would also pass. Needs gh 2.49 or newer.
 
 **Docker images** are signed with cosign (keyless) and ship SBOM and provenance attestations:
 

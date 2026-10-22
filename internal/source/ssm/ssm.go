@@ -58,7 +58,8 @@ func (s *Source) awsClient(ctx context.Context) (API, string, error) {
 	cfg := s.cfg
 	options := []func(*awsconfig.LoadOptions) error{
 		awsconfig.WithRetryMode(aws.RetryModeStandard),
-		awsconfig.WithRetryMaxAttempts(cfg.MaxRetries),
+		// SSM_MAX_RETRIES counts retries, like boto3; the SDK counts attempts
+		awsconfig.WithRetryMaxAttempts(cfg.MaxRetries + 1),
 		awsconfig.WithHTTPClient(awshttp.NewBuildableClient().WithTimeout(cfg.Timeout)),
 	}
 	if cfg.Region != "" {

@@ -185,6 +185,38 @@ func TestSSMBackend(t *testing.T) {
 	}
 }
 
+func TestEmptySSMPathIsRejected(t *testing.T) {
+	clean(t)
+	t.Setenv("SECRETS_BACKEND", "aws-ssm")
+	t.Setenv("SSM_PATH", "")
+	if _, err := Load("", Overrides{}); err == nil || !strings.Contains(err.Error(), "SSM_PATH") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestNonFiniteTimeoutsAreRejected(t *testing.T) {
+	for _, value := range []string{"nan", "inf", "-inf"} {
+		vaultEnv(t)
+		t.Setenv("DEX_TIMEOUT", value)
+		if _, err := Load("", Overrides{}); err == nil || !strings.Contains(err.Error(), "DEX_TIMEOUT") {
+			t.Errorf("%s: got %v", value, err)
+		}
+	}
+}
+
+func TestDotenvPasswordsWithDollarSignsSurvive(t *testing.T) {
+	vaultEnv(t)
+	file := filepath.Join(t.TempDir(), ".env")
+	os.WriteFile(file, []byte("VAULT_LDAP_PASSWORD=Pa$$W0RD\nVAULT_APPROLE_SECRET_ID=\"ab$1cd\"\n"), 0o600)
+	cfg, err := Load(file, Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Vault.LDAPPassword != "Pa$$W0RD" || cfg.Vault.AppRoleSecretID != "ab$1cd" {
+		t.Fatalf("got %q %q", cfg.Vault.LDAPPassword, cfg.Vault.AppRoleSecretID)
+	}
+}
+
 func TestSSMPathMustBeAbsolute(t *testing.T) {
 	clean(t)
 	t.Setenv("SECRETS_BACKEND", "aws-ssm")

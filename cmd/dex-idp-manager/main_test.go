@@ -35,6 +35,19 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+func TestHelpExitsZero(t *testing.T) {
+	if code, _, stderr := runCLI(t, "-h"); code != 0 || !strings.Contains(stderr, "Usage") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestPositionalArgumentsAreRejected(t *testing.T) {
+	// flag parsing stops at the first argument: "foo --once" would silently drop --once
+	if code, _, stderr := runCLI(t, "foo", "--once"); code != 2 || !strings.Contains(stderr, "unexpected argument") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
 func TestUnknownFlagIsAConfigError(t *testing.T) {
 	if code, _, _ := runCLI(t, "--nope"); code != 2 {
 		t.Fatalf("exit %d", code)

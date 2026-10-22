@@ -90,8 +90,16 @@ func (s *Source) newClient() (*vaultapi.Client, error) {
 		}
 	}
 	apiConfig := &vaultapi.Config{
-		Address:          cfg.Addr,
-		HttpClient:       &http.Client{Transport: transport},
+		Address: cfg.Addr,
+		// net/http must never follow redirects itself: it would copy the
+		// X-Vault-Token header to the new host. The Vault client handles
+		// redirects (with its own checks) only when VAULT_ALLOW_REDIRECT is set.
+		HttpClient: &http.Client{
+			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 		Timeout:          cfg.RequestTimeout,
 		DisableRedirects: !cfg.AllowRedirect,
 	}
@@ -162,6 +170,11 @@ func (s *Source) login(ctx context.Context, client *vaultapi.Client) error {
 			}
 			secretID = value
 		}
+		if secretID == "" {
+			// roles with bind_secret_id=false log in with the role id alone;
+			// the helper below insists on a secret id
+			return writeLogin(ctx, client, "auth/"+cfg.AppRoleMount+"/login", map[string]any{"role_id": cfg.AppRoleRoleID})
+		}
 		auth, err := approle.NewAppRoleAuth(cfg.AppRoleRoleID, &approle.SecretID{FromString: secretID}, approle.WithMountPath(cfg.AppRoleMount))
 		if err != nil {
 			return err
@@ -188,20 +201,26 @@ func (s *Source) login(ctx context.Context, client *vaultapi.Client) error {
 		if !cfg.CertCA.Enabled {
 			return errors.New("cert auth requires TLS verification (VAULT_CERT_CA)")
 		}
-		secret, err := client.Logical().WriteWithContext(ctx, "auth/"+cfg.CertMount+"/login", map[string]any{"name": cfg.CertRole})
-		if err != nil {
-			return err
-		}
-		if secret == nil || secret.Auth == nil {
-			return errors.New("no token in the cert login response")
-		}
-		client.SetToken(secret.Auth.ClientToken)
+		return writeLogin(ctx, client, "auth/"+cfg.CertMount+"/login", map[string]any{"name": cfg.CertRole})
 	case "token":
 		if cfg.Token == "" {
 			return errors.New("VAULT_TOKEN is not set")
 		}
 		client.SetToken(cfg.Token)
 	}
+	return nil
+}
+
+// writeLogin logs in through a plain write to an auth endpoint.
+func writeLogin(ctx context.Context, client *vaultapi.Client, path string, data map[string]any) error {
+	secret, err := client.Logical().WriteWithContext(ctx, path, data)
+	if err != nil {
+		return err
+	}
+	if secret == nil || secret.Auth == nil {
+		return errors.New("no token in the login response")
+	}
+	client.SetToken(secret.Auth.ClientToken)
 	return nil
 }
 
@@ -230,6 +249,12 @@ func (s *Source) Connect(ctx context.Context) error {
 	}
 	if _, err := client.Auth().Token().LookupSelfWithContext(ctx); err != nil {
 		return source.Errorf(err, s.authMethod+" login to Vault was not accepted")
+	}
+	if old := s.client; old != nil && loginMethods[s.authMethod] {
+		// a token replaced by a new login is not needed any more
+		if err := old.Auth().Token().RevokeSelfWithContext(ctx, ""); err != nil {
+			s.log.Debug(fmt.Sprintf("Could not revoke the previous Vault token: %v", err))
+		}
 	}
 	s.client = client
 	s.log.Info(fmt.Sprintf("Authenticated to Vault %s via %s", s.cfg.Addr, s.authMethod))

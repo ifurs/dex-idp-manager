@@ -51,6 +51,8 @@ func (f *fakeVault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(body)
 	}
 	switch {
+	case f.forbid[path]:
+		reply(403, map[string]any{"errors": []string{"permission denied"}})
 	case path == "sys/health":
 		reply(200, map[string]any{"initialized": true, "sealed": f.sealed})
 	case path == "auth/approle/login":
@@ -80,8 +82,6 @@ func (f *fakeVault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.revoked = append(f.revoked, token)
 		delete(f.tokens, token)
 		w.WriteHeader(http.StatusNoContent)
-	case f.forbid[path]:
-		reply(403, map[string]any{"errors": []string{"permission denied"}})
 	case r.Method == "LIST" || r.URL.Query().Get("list") == "true":
 		if f.keys == nil {
 			reply(404, map[string]any{"errors": []string{}})
@@ -312,4 +312,73 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestRedirectsAreNotFollowedByDefault(t *testing.T) {
+	var leaked []string
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked = append(leaked, r.Header.Get("X-Vault-Token"))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/sys/health" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"initialized": true, "sealed": false}`))
+			return
+		}
+		http.Redirect(w, r, target.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+	s, err := New(&config.Vault{Addr: redirector.URL, AuthMethod: "token", Token: "leak-me", CertCA: config.TLSVerify{Enabled: true}, RequestTimeout: 5 * time.Second}, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Connect(context.Background()); err == nil {
+		t.Fatal("a redirect must fail the login check, not be followed")
+	}
+	if len(leaked) != 0 {
+		t.Fatalf("the token reached the redirect target: %v", leaked)
+	}
+}
+
+func TestAppRoleWithoutSecretID(t *testing.T) {
+	var body map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/sys/health":
+			w.Write([]byte(`{"initialized": true, "sealed": false}`))
+		case "/v1/auth/approle/login":
+			json.NewDecoder(r.Body).Decode(&body)
+			w.Write([]byte(`{"auth": {"client_token": "t"}}`))
+		default:
+			w.Write([]byte(`{"data": {"ttl": 0}}`))
+		}
+	}))
+	defer server.Close()
+	s, _ := New(&config.Vault{Addr: server.URL, AuthMethod: "auto", AppRoleRoleID: "role", AppRoleMount: "approle", CertCA: config.TLSVerify{Enabled: true}, RequestTimeout: 5 * time.Second}, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+	if err := s.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if body["role_id"] != "role" || body["secret_id"] != nil {
+		t.Fatalf("login body %v", body)
+	}
+}
+
+func TestReloginRevokesThePreviousToken(t *testing.T) {
+	secretFile := filepath.Join(t.TempDir(), "secret-id")
+	os.WriteFile(secretFile, []byte("abc"), 0o600)
+	fake, s, _ := setup(t, func(c *config.Vault) { c.Token = ""; c.AppRoleRoleID = "r"; c.AppRoleSecretPath = secretFile })
+	s.Connect(context.Background())
+	fake.tokens["approle-token"] = 10 * time.Second // expiring, renewal not allowed below
+	fake.mu.Lock()
+	fake.forbid["auth/token/renew-self"] = true
+	fake.mu.Unlock()
+	if err := s.EnsureSession(context.Background(), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if fake.logins != 2 || len(fake.revoked) != 1 {
+		t.Fatalf("logins=%d revoked=%v", fake.logins, fake.revoked)
+	}
 }

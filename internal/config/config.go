@@ -8,12 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/joho/godotenv"
 )
 
 // General holds logging and sync loop settings.
@@ -206,8 +205,11 @@ func loadVault(r *reader) *Vault {
 
 func loadSSM(r *reader) *SSM {
 	s := &SSM{}
-	s.Path = r.required("SSM_PATH")
-	if s.Path != "" {
+	path, present := r.lookup("SSM_PATH")
+	s.Path = path
+	if !present {
+		r.problems = append(r.problems, "SSM_PATH: Field required")
+	} else {
 		if !strings.HasPrefix(s.Path, "/") {
 			r.problems = append(r.problems, "SSM_PATH: must start with '/', e.g. /dex/clients")
 		}
@@ -233,10 +235,8 @@ func loadSSM(r *reader) *SSM {
 func environment(envFile string) map[string]string {
 	env := map[string]string{}
 	if envFile != "" {
-		if values, err := godotenv.Read(envFile); err == nil {
-			for k, v := range values {
-				env[strings.ToUpper(k)] = v
-			}
+		for k, v := range readDotenv(envFile) {
+			env[strings.ToUpper(k)] = v
 		}
 	}
 	for _, pair := range os.Environ() {
@@ -317,7 +317,7 @@ func (r *reader) seconds(name string, fallback float64, positive bool) time.Dura
 	value := fallback
 	if raw, ok := r.lookup(name); ok {
 		f, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-		if err != nil {
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 			r.problems = append(r.problems, name+": Input should be a valid number")
 		} else {
 			value = f

@@ -27,16 +27,28 @@ from pathlib import Path
 
 # commands a read-only agent must not run; `=` forms of flags are covered too
 MUTATING = [
-    r"\bgit\s+(commit|push|reset|checkout|switch|merge|rebase|stash|tag|clean|restore|rm|mv|add|apply|am|cherry-pick|revert|update-ref|symbolic-ref|update-index|notes|config|worktree|gc|prune|replace|filter-branch|branch\s+-[dDmMf])\b",
+    # git with any global options (-C dir, -c key=value, --no-pager, ...) before the subcommand
+    r"\bgit\s+((-C|-c|--git-dir|--work-tree|--namespace)[\s=]\S+\s+|--?[a-z][a-z-]*(=\S+)?\s+)*(commit|push|reset|checkout|switch|merge|rebase|stash|tag|clean|restore|rm|mv|add|apply|am|cherry-pick|revert|update-ref|symbolic-ref|update-index|notes|config|worktree|gc|prune|replace|filter-branch|branch\s+-[dDmMf])\b",
     r"\b(pip3?|uv|poetry|pipx|npm|apt(-get)?|brew)\s+(install|uninstall|add|remove|upgrade|pip|tool\s+install)\b",
     r"\buv\s+lock\b(?!.*\s--check\b)",
-    # Go commands that change go.mod, write files or run arbitrary code
+    # Go: global flags such as -C dir before the subcommand change nothing, so
+    # every rule skips them; then block what changes go.mod, writes files,
+    # persists settings or runs arbitrary programs
+    r"\bgo\s+(-\S+(\s+[^-\s]\S*)?\s+)+\S",  # global flags at all (go -C dir ...)
     r"\bgo\s+(get|install|generate|work|clean|mod\s+(edit|vendor|init|download|tidy(?!.*\s-diff\b)))\b",
-    r"\bgo\s+build\b(?!.*(\s-o\s+/dev/null\b|\s\./\.\.\.(\s|$)))",
-    r"\bgo\s+test\b.*\s-(c|o|coverprofile|cpuprofile|memprofile|blockprofile|mutexprofile|trace|outputdir)([\s=]|$)",
-    r"\bgo\s+run\b(?!\s+(github\.com/golangci/golangci-lint/v2/cmd/golangci-lint@v[0-9.]+|golang\.org/x/vuln/cmd/govulncheck@v[0-9.]+|\./cmd/dex-idp-manager)(\s|$))",
+    r"\bgo\s+env\b.*\s-[wu]\b",
+    r"\bgo\b.*\s-(exec|toolexec|vettool|overlay|modfile|pgo)([\s=]|$)",
+    r"\bgo\s+build\b.*\s-o[\s=](?!/dev/null(\s|$))",
+    r"\bgo\s+build\b(?!.*(\s-o[\s=]/dev/null(\s|$)|\s\./\.\.\.(\s|$)))",
+    r"\bgo\s+test\b.*\s-(c|o|coverprofile|cpuprofile|memprofile|blockprofile|mutexprofile|trace|outputdir|fuzzcachedir)([\s=]|$)",
+    r"\bgo\s+run\b(?!\s+(github\.com/golangci/golangci-lint/v2/cmd/golangci-lint@v[0-9.]+\s+run\b|golang\.org/x/vuln/cmd/govulncheck@v[0-9.]+(\s|$)|\./cmd/dex-idp-manager\s.*--dry-run\b))",
+    r"\bgolangci-lint\b.*\s(--fix|--output\.\S*path|-c|--config)([\s=]|$)",
     r"\b(gofmt|goimports)\b.*\s-w\b",
-    r"\bgolangci-lint\b.*\s--fix\b",
+    # pointing the binary or the integration tests at another Dex, Vault or AWS
+    r"(^|[\s;&|(])(DEX|VAULT|AWS|SSM|IT|SECRETS|SYNC)_[A-Z_]*=",
+    # interpreters with inline programs
+    r"\bperl\b.*\s-[a-zA-Z]*e\b",
+    r"\bawk\b.*\b(system|print\s*>|getline)\b",
     r"(^|[\s;&|(])(rm|mv|cp|chmod|chown|touch|mkdir|rmdir|ln|truncate|dd|tee|install|rsync|shred|unlink)\s",
     r"\bsed\s+(-[a-zA-Z]*i|--in-place)",
     r"\bperl\s+-[a-zA-Z]*[ip]",
