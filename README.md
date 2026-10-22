@@ -181,7 +181,7 @@ path "kv/data/dex/*" {
 | AWS_PROFILE | - | - | Shared config or SSO profile |
 | SSM_ENDPOINT_URL | - | - | Custom endpoint (VPC endpoint, emulator) |
 | SSM_TIMEOUT | - | 10 | Seconds per request |
-| SSM_MAX_RETRIES | - | 5 | Attempts per request, throttling is retried |
+| SSM_MAX_RETRIES | - | 5 | Retries per request after the first attempt; throttling is retried |
 | AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN | - | - | Static credentials, normally not needed |
 
 Every parameter **directly** under `SSM_PATH` is one client, its value a JSON object; nested parameters are ignored. Use `SecureString`, values are decrypted on read. IAM: `ssm:GetParametersByPath` on `arn:aws:ssm:<region>:<account>:parameter/dex/clients`, plus `kms:Decrypt` for a customer managed key (the default `aws/ssm` key needs no extra permission).

@@ -92,12 +92,16 @@ func (s *Source) newClient() (*vaultapi.Client, error) {
 	apiConfig := &vaultapi.Config{
 		Address: cfg.Addr,
 		// net/http must never follow redirects itself: it would copy the
-		// X-Vault-Token header to the new host. The Vault client handles
-		// redirects (with its own checks) only when VAULT_ALLOW_REDIRECT is set.
+		// X-Vault-Token header to the new host. With VAULT_ALLOW_REDIRECT the
+		// Vault client handles them (with its own checks); without it, a
+		// redirect is an error, not a 3xx answer that would pass as success.
 		HttpClient: &http.Client{
 			Transport: transport,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
+			CheckRedirect: func(r *http.Request, _ []*http.Request) error {
+				if cfg.AllowRedirect {
+					return http.ErrUseLastResponse
+				}
+				return fmt.Errorf("redirect from Vault to %s refused, set VAULT_ALLOW_REDIRECT=true to follow it", r.URL.Host)
 			},
 		},
 		Timeout:          cfg.RequestTimeout,

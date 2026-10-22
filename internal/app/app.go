@@ -92,15 +92,19 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) int {
 // loop runs syncs until ctx is cancelled. A sync that has started always
 // finishes: it runs on a context that a shutdown signal does not cancel, so
 // a recreate is never cut between its delete and create. Every Dex and
-// source call still has its own deadline.
+// source call still has its own deadline. Renewing the source session is
+// not a sync and stays interruptible, so a re-login waiting for an
+// unavailable Vault does not hold up shutdown.
 func loop(ctx context.Context, src source.Source, s *syncer.Syncer, m *metrics.Metrics, g config.General, log *slog.Logger) int {
 	for {
-		syncCtx := context.WithoutCancel(ctx)
 		started := time.Now()
 		var report *syncer.Report
-		if err := src.EnsureSession(syncCtx, 2*g.SyncInterval); err != nil {
+		if err := src.EnsureSession(ctx, 2*g.SyncInterval); err != nil {
+			if ctx.Err() != nil {
+				return ExitOK
+			}
 			log.Error("Sync failed: " + err.Error())
-		} else if report, err = s.RunOnce(syncCtx); err != nil {
+		} else if report, err = s.RunOnce(context.WithoutCancel(ctx)); err != nil {
 			report = nil
 			log.Error("Sync failed: " + err.Error())
 		}

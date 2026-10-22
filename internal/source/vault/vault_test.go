@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -64,7 +65,8 @@ func (f *fakeVault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.logins++
-		tok := "approle-token"
+		// a new token on every login, so tests can tell old from new
+		tok := fmt.Sprintf("approle-token-%d", f.logins)
 		f.tokens[tok] = time.Hour
 		reply(200, map[string]any{"auth": map[string]any{"client_token": tok, "renewable": true, "lease_duration": 3600}})
 	case path == "auth/token/lookup-self":
@@ -214,7 +216,7 @@ func TestEnvironmentTokenIsNotUsedForLoginMethods(t *testing.T) {
 	if err := s.Connect(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if fake.logins != 1 || s.client.Token() != "approle-token" {
+	if fake.logins != 1 || s.client.Token() != "approle-token-1" {
 		t.Fatalf("logins=%d token=%q", fake.logins, s.client.Token())
 	}
 }
@@ -224,7 +226,7 @@ func TestEnsureSessionRenewsExpiringToken(t *testing.T) {
 	os.WriteFile(secretFile, []byte("abc"), 0o600)
 	fake, s, _ := setup(t, func(c *config.Vault) { c.Token = ""; c.AppRoleRoleID = "r"; c.AppRoleSecretPath = secretFile })
 	s.Connect(context.Background())
-	fake.tokens["approle-token"] = 30 * time.Second
+	fake.tokens["approle-token-1"] = 30 * time.Second
 	if err := s.EnsureSession(context.Background(), 2*time.Minute); err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +249,7 @@ func TestEnsureSessionLogsInAgainWhenTokenIsGone(t *testing.T) {
 	os.WriteFile(secretFile, []byte("abc"), 0o600)
 	fake, s, _ := setup(t, func(c *config.Vault) { c.Token = ""; c.AppRoleRoleID = "r"; c.AppRoleSecretPath = secretFile })
 	s.Connect(context.Background())
-	delete(fake.tokens, "approle-token")
+	delete(fake.tokens, "approle-token-1")
 	if err := s.EnsureSession(context.Background(), time.Minute); err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +273,7 @@ func TestCloseRevokesOnlyTokensItCreated(t *testing.T) {
 	fake, s, _ := setup(t, func(c *config.Vault) { c.Token = ""; c.AppRoleRoleID = "r"; c.AppRoleSecretPath = secretFile })
 	s.Connect(context.Background())
 	s.Close(context.Background())
-	if !reflect.DeepEqual(fake.revoked, []string{"approle-token"}) {
+	if !reflect.DeepEqual(fake.revoked, []string{"approle-token-1"}) {
 		t.Fatalf("revoked %v", fake.revoked)
 	}
 
@@ -315,6 +317,12 @@ func contains(values []string, want string) bool {
 }
 
 func TestRedirectsAreNotFollowedByDefault(t *testing.T) {
+	for _, code := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect} {
+		t.Run(http.StatusText(code), func(t *testing.T) { testRedirect(t, code) })
+	}
+}
+
+func testRedirect(t *testing.T, code int) {
 	var leaked []string
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		leaked = append(leaked, r.Header.Get("X-Vault-Token"))
@@ -327,15 +335,15 @@ func TestRedirectsAreNotFollowedByDefault(t *testing.T) {
 			w.Write([]byte(`{"initialized": true, "sealed": false}`))
 			return
 		}
-		http.Redirect(w, r, target.URL+r.URL.Path, http.StatusTemporaryRedirect)
+		http.Redirect(w, r, target.URL+r.URL.Path, code)
 	}))
 	defer redirector.Close()
 	s, err := New(&config.Vault{Addr: redirector.URL, AuthMethod: "token", Token: "leak-me", CertCA: config.TLSVerify{Enabled: true}, RequestTimeout: 5 * time.Second}, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Connect(context.Background()); err == nil {
-		t.Fatal("a redirect must fail the login check, not be followed")
+	if err := s.Connect(context.Background()); err == nil || !strings.Contains(err.Error(), "VAULT_ALLOW_REDIRECT") {
+		t.Fatalf("a redirect must fail with a hint, not be followed or count as success: %v", err)
 	}
 	if len(leaked) != 0 {
 		t.Fatalf("the token reached the redirect target: %v", leaked)
@@ -371,14 +379,15 @@ func TestReloginRevokesThePreviousToken(t *testing.T) {
 	os.WriteFile(secretFile, []byte("abc"), 0o600)
 	fake, s, _ := setup(t, func(c *config.Vault) { c.Token = ""; c.AppRoleRoleID = "r"; c.AppRoleSecretPath = secretFile })
 	s.Connect(context.Background())
-	fake.tokens["approle-token"] = 10 * time.Second // expiring, renewal not allowed below
+	fake.tokens["approle-token-1"] = 10 * time.Second // expiring, renewal not allowed below
 	fake.mu.Lock()
 	fake.forbid["auth/token/renew-self"] = true
 	fake.mu.Unlock()
 	if err := s.EnsureSession(context.Background(), time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if fake.logins != 2 || len(fake.revoked) != 1 {
-		t.Fatalf("logins=%d revoked=%v", fake.logins, fake.revoked)
+	// the replaced token is revoked, the new one stays in use
+	if fake.logins != 2 || !reflect.DeepEqual(fake.revoked, []string{"approle-token-1"}) || s.client.Token() != "approle-token-2" {
+		t.Fatalf("logins=%d revoked=%v current=%s", fake.logins, fake.revoked, s.client.Token())
 	}
 }

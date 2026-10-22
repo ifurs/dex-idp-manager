@@ -111,3 +111,32 @@ func TestOnceExitCodes(t *testing.T) {
 		}
 	}
 }
+
+// stuckSource simulates a Vault re-login waiting for an unavailable Vault.
+type stuckSource struct{ signalSource }
+
+func (s *stuckSource) EnsureSession(ctx context.Context, _ time.Duration) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestShutdownInterruptsAReloginWait(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	src := &stuckSource{}
+	log := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	dex := &recordingDex{clients: map[string]client.Client{}}
+	done := make(chan int, 1)
+	go func() {
+		done <- loop(ctx, src, syncer.New(dex, src, syncer.Options{}, log), metrics.New(time.Hour, false, "test"), config.General{SyncInterval: time.Hour}, log)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case code := <-done:
+		if code != ExitOK {
+			t.Fatalf("exit %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown did not interrupt the session renewal")
+	}
+}
