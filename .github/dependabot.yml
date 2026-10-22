@@ -1,0 +1,35 @@
+version: 2
+# a cooldown gives the ecosystem time to spot a compromised release before we pick it up;
+# Dependabot cannot apply it to images on registries without publication dates (e.g. gcr.io, ghcr.io)
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      go:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: docker-compose
+    directories:
+      - /deploy/local
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7

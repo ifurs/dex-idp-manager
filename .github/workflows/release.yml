@@ -1,0 +1,118 @@
+# Release workflow. A release happens when a reviewed pull request that bumps
+# internal/version/version.go is merged into main: the version has no tag yet,
+# so this workflow builds the binaries, attests their provenance, creates the
+# tag and the GitHub release, then publishes the Docker image. Nobody pushes
+# tags by hand, and there is no manual start: re-run failed jobs to retry.
+name: Release
+on:
+  push:
+    branches: [main]
+    paths: [internal/version/version.go]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Decide whether to release
+    # defense in depth: only main is ever released
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # checkout and read tags
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - id: version
+        name: Compare the version with existing tags
+        run: scripts/release-plan.sh
+
+  binaries:
+    name: Build binaries
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # checkout only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # no module or build cache in releases, so nothing written by other runs ends up in them
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build reproducible static binaries
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          mkdir dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os=${target%/*} arch=${target#*/}
+            name="dex-idp-manager_${VERSION}_${os}_${arch}"
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w -buildid=" \
+              -o "build/$name/dex-idp-manager" ./cmd/dex-idp-manager
+            cp LICENSE README.md "build/$name/"
+            tar --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner \
+              -czf "dist/$name.tar.gz" -C build "$name"
+          done
+          (cd dist && sha256sum ./*.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binaries
+          path: dist/
+
+  github-release:
+    name: Attest, tag and create the GitHub release
+    needs: [plan, binaries]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # create the tag and the release
+      id-token: write # keyless signing of the attestations
+      attestations: write # store the build provenance attestations
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binaries
+          path: dist/
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
+      - name: Create the tag and release on the built commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.version }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" dist/* --repo "$REPO" --target "$SHA" --title "$TAG" --generate-notes
+          fi
+
+  docker:
+    name: Publish the Docker image
+    needs: [plan, github-release]
+    permissions:
+      contents: read # checkout of the new tag
+      id-token: write # keyless cosign signing
+    uses: $/.github/workflows/docker-publish.yml
+    with:
+      tag: ${{ needs.plan.outputs.version }}
+      # build exactly the released commit, not whatever the tag points to later
+      sha: ${{ github.sha }}
+      latest: true
+    secrets:
+      # environment secrets are not passed to reusable workflows unless named here
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

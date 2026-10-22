@@ -1,0 +1,14 @@
+# build output
+/dist/
+/dex-idp-manager
+*.test
+coverage.out
+
+# local stack
+deploy/local/.env
+deploy/local/.env.*
+
+# Claude Code local state
+.claude/worktrees/
+.claude/settings.local.json
+.claude/agent-memory-local/

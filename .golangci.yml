@@ -1,0 +1,29 @@
+version: "2"
+linters:
+  default: standard
+  enable:
+    - gosec
+    - errorlint
+    - bodyclose
+    - misspell
+    - nolintlint
+    - unconvert
+    - usestdlibvars
+    - copyloopvar
+  settings:
+    errcheck:
+      # writing to the terminal or an HTTP client has no useful error handling
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - (net/http.ResponseWriter).Write
+  exclusions:
+    rules:
+      # test setup calls are checked by the assertions that follow
+      - path: _test\.go
+        linters: [errcheck, gosec]
+formatters:
+  enable:
+    - gofmt
+    - goimports
