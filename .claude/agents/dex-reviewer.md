@@ -1,7 +1,7 @@
 ---
 name: dex-reviewer
 description: Independent reviewer for a dex-idp-manager diff. Use after an implementation is reported done and before committing or opening a PR — reviews the diff in a fresh context against the request, CLAUDE.md rules and Dex semantics, re-runs the checks itself, and reports only correctness, security and requirement gaps.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, Monitor
 disallowedTools: Edit, Write, NotebookEdit, Agent
 model: opus
 color: purple

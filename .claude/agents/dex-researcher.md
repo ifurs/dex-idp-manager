@@ -1,7 +1,7 @@
 ---
 name: dex-researcher
 description: Read-only researcher for upstream facts dex-idp-manager depends on — Dex gRPC API and server behavior, the Vault Go client, AWS SDK for Go v2, gRPC/protobuf, Go modules and GitHub Actions releases. Use proactively before code relies on upstream behavior or before upgrading a dependency. Returns sourced findings, never edits code.
-tools: Read, Grep, Glob, Bash, WebFetch, WebSearch, Write, Edit
+tools: Read, Grep, Glob, Bash, WebFetch, WebSearch, Write, Edit, Monitor
 disallowedTools: NotebookEdit, Agent
 model: opus
 color: blue

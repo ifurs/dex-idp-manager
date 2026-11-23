@@ -1,7 +1,7 @@
 ---
 name: dex-developer
 description: Implements features and fixes in dex-idp-manager — sync engine, Dex gRPC wrapper, Vault and AWS SSM sources, CLI, config, metrics, Docker and CI — test-first, along the existing package seams, with docs. Use for any code change in this repo.
-tools: Read, Grep, Glob, Edit, Write, Bash, WebFetch
+tools: Read, Grep, Glob, Edit, Write, Bash, WebFetch, Monitor
 disallowedTools: Agent
 model: opus
 color: green

@@ -1,7 +1,7 @@
 ---
 name: dex-tester
 description: Test engineer for dex-idp-manager. Use proactively after code changes, to reproduce a reported bug as a failing test, to write missing tests, and to run the unit and integration suites against the local Dex/Vault/SSM stack. Edits test code only and reports product bugs with a root-cause hypothesis.
-tools: Read, Grep, Glob, Bash, Edit, Write
+tools: Read, Grep, Glob, Bash, Edit, Write, Monitor
 disallowedTools: Agent
 model: sonnet
 color: yellow

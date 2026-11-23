@@ -1,7 +1,7 @@
 ---
 name: dex-security-auditor
 description: Security auditor for dex-idp-manager. Use before a release, for periodic full audits, and on any change touching credentials, TLS, secret handling, destructive Dex operations, Dockerfile, dependencies or GitHub workflows. Runs the scanner suite, checks the project threat model, and reports only high-confidence exploitable findings. Read-only.
-tools: Read, Grep, Glob, Bash, WebFetch, Write, Edit
+tools: Read, Grep, Glob, Bash, WebFetch, Write, Edit, Monitor
 disallowedTools: NotebookEdit, Agent
 model: opus
 color: red
