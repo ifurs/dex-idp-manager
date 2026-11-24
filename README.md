@@ -47,7 +47,7 @@ spec:
       image: ghcr.io/dexidp/dex:v2.46.0
       # ...
     - name: dex-idp-manager
-      image: ifurs/dex-idp-manager:0.1.0
+      image: ifurs/dex-idp-manager:1.0.0
       env:
         - { name: VAULT_ADDR, value: "https://vault.vault.svc:8200" }
         - { name: VAULT_MOUNT_POINT, value: "kv" }
