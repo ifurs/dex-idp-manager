@@ -56,9 +56,12 @@ groups:
             The sidecar log names the secrets and the fields.
 
       - alert: DexIdpManagerNoClients
-        # usually a wrong VAULT_CLIENTS_PATH / SSM_PATH or missing list permission
+        # usually a wrong VAULT_CLIENTS_PATH / SSM_PATH or missing list permission;
+        # the gauges are only meaningful after a successful sync (a sync that
+        # fails early leaves them at 0, DexIdpManagerSyncStale covers that)
         expr: max by (namespace, pod, instance) (dex_idp_manager_clients) == 0
           and max by (namespace, pod, instance) (dex_idp_manager_invalid_secrets) == 0
+          and max by (namespace, pod, instance) (dex_idp_manager_last_success_timestamp_seconds) > 0
         for: 30m
         labels:
           severity: info

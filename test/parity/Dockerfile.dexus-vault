@@ -1,9 +1,12 @@
-# dexus-vault from PyPI, for the parity harness when its source is not at
-# hand (CI: the repository is private). Test only, never published.
+# dexus-vault 0.4.1 from PyPI, for the parity harness when its source is not
+# at hand (CI: the repository is private). Test only, never published. Every
+# package is pinned with its hash (dexus-vault-requirements.txt).
 #   docker build -f test/parity/Dockerfile.dexus-vault -t dexus-vault:parity test/parity
 ARG PYTHON_IMAGE=python:3.13-slim@sha256:cf50a4f6ac4f026458b08d5222023d700ac806410dff5e9ca8728fa44f2b850f
 FROM ${PYTHON_IMAGE}
-ARG DEXUS_VAULT_VERSION=0.4.1
-RUN pip install --no-cache-dir --disable-pip-version-check --only-binary=:all: "dexus-vault[aws]==${DEXUS_VAULT_VERSION}"
+COPY dexus-vault-requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --disable-pip-version-check --only-binary=:all: \
+        --require-hashes --no-deps -r /tmp/requirements.txt \
+    && rm /tmp/requirements.txt
 USER 65532:65532
 ENTRYPOINT ["dexus-vault"]

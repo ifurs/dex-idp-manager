@@ -3,20 +3,20 @@
 dex-idp-manager promises "same environment variables, client format and behavior" as [dexus-vault](https://github.com/ifurs/dexus-vault). This harness checks that promise end to end: it runs the same scenarios through both images against the real Dex, Vault and SSM emulator of [deploy/local](../../deploy/local) and compares what they do.
 
 ```bash
-test/parity/run.sh                                        # dexus-vault from PyPI (DEXUS_VAULT_VERSION, default 0.4.1)
+test/parity/run.sh                                        # dexus-vault 0.4.1 from PyPI, every package hash-pinned
 DEXUS_VAULT_SRC=~/claude/dexus-vault test/parity/run.sh   # dexus-vault built from a checkout
 test/parity/run.sh -run 'TestParity/prune'                # extra arguments go to go test
 ```
 
-It starts the local stack if it is not running (and stops it again), builds `dex-idp-manager:parity` from this checkout and `dexus-vault:parity`, runs `go test -tags parity ./test/parity/` and writes the output to `test/parity/out/report.txt`. CI runs it in the *Parity with dexus-vault* job, with dexus-vault from PyPI because its repository is private.
+It starts the local stack if it is not running (and stops it again), builds `dex-idp-manager:parity` from this checkout and `dexus-vault:parity` (from PyPI with every package pinned by hash in [dexus-vault-requirements.txt](dexus-vault-requirements.txt), exported from dexus-vault's `uv.lock` at 0.4.1), runs `go test -tags parity ./test/parity/` and writes the output to `test/parity/out/report.txt`. CI runs it in the *Parity with dexus-vault* job, with dexus-vault from PyPI because its repository is private.
 
-**It deletes every client in the local Dex** before each run and writes under `secret/parity/` in Vault and `/parity/` in SSM. Use it only against `deploy/local`.
+**It deletes every client in the local Dex** before each run and writes under `secret/parity/` in Vault and `/parity/` in SSM. It refuses to start unless the Dex, Vault and SSM endpoints (`PARITY_DEX_GRPC_URL`, `PARITY_VAULT_ADDR`, `PARITY_SSM_ENDPOINT`) are loopback addresses.
 
 ## What is compared
 
 | test | how | compared |
 |:---|:---|:---|
-| `TestParity` | per scenario and backend: seed the source, reset Dex to the scenario's clients, run each image with `--once` (host network), read every client back with `GetClient` | the full Dex client state (all fields; secrets as a short hash, or `dex-generated` when Dex made one up), the exit code, and the `NAME: message` lines of `Invalid configuration` |
+| `TestParity` | per scenario and backend: seed the source, reset Dex to the scenario's clients, run each image with `--once` (host network), read every client back with `GetClient` | dexus-vault's exit code and client ids against the scenario's pinned reference outcome first (two implementations agreeing on a broken run is not parity); then the full Dex client state of both (all fields; secrets as a short hash, or `dex-generated` when Dex made one up), the exit codes, and the `NAME: message` lines of `Invalid configuration` |
 | `TestHandover` | sync with one implementation (the `create`, `formats` and `update` clients, prune on), then run the other on the state it left; both orders, both backends | the second run changes nothing in Dex and logs no `Done:` operation, so switching over (or back) is a no-op |
 | `TestMetricsParity` | run each image as a daemon until its first sync shows on `/metrics` | every series after the `dexus_vault_` → `dex_idp_manager_` swap (name and labels, `le` normalized); values of counters, `clients`, `invalid_secrets`, `build_info` and the histogram count; that [rename-shim.yaml](../../deploy/prometheus/rename-shim.yaml) has a rule for every dexus-vault metric |
 | `TestSettingsParity` | dexus-vault: [settings.py](settings.py) introspects its pydantic settings models inside its image (`AliasChoices` included); dex-idp-manager: the `r.str` / `r.integer` / ... calls in `internal/config/config.go`, parsed with `go/ast` | every accepted variable name and alias, required or not, default, allowed values, lower bound |
@@ -24,13 +24,13 @@ It starts the local stack if it is not running (and stops it again), builds `dex
 
 Scenarios (Vault and SSM unless noted): `create` (all client fields, id from the secret name, public client without secret), `formats` (comma-separated and JSON-encoded lists, `"public": "true"`/`"yes"`, camelCase keys, numeric secret, empty id, `client_id`, unknown keys, padding, nulls), `update` (in-place update, secret rotation and clearing a list → recreate, `public` flip, optional fields, list order), `prune-prefix` (with `SYNC_PRUNE_EXCLUDE`), `prune-all`, `prune-guards` (invalid and duplicate ids are not pruned), `prune-empty-source`, `prune-only-invalid`, `duplicates`, `invalid`, `invalid-raw` (SSM only: values that are not a JSON object), `dry-run` (flags), `dry-run-env`, `no-prune-flag`, configuration errors (`config-*`), `config-lowercase-names`, Dex/Vault unreachable, a bad Vault token, and KV v1 settings on a v2 mount.
 
-To add a scenario, append to `scenarios` in [parity_test.go](parity_test.go). When a difference is by design, add it to `intended` (scenario runs and metrics) or `intendedSettings` with the reason; anything else that differs fails the test.
+To add a scenario, append to `scenarios` in [parity_test.go](parity_test.go) with its expected outcome (`want`). When a difference is by design, add it with the reason to `intended` (exit code, state, metrics), `intendedProblems` (configuration errors; dex-idp-manager's exact lines are pinned there, so any further change fails) or `intendedSettings`; anything else that differs fails the test.
 
 The harness was checked against a deliberately broken dex-idp-manager build (camelCase keys ignored): `formats/vault` failed and named the four lost fields.
 
 ## Results
 
-Run on 2026-11-24 against dexus-vault 0.4.1, both built from its `origin/main` (0fd6141) and installed from PyPI, and this branch: 40 scenario runs, 4 handovers, 26 metric series per backend, 56 settings and 10 options.
+Run on 2026-11-24 against dexus-vault 0.4.1, both built from its `origin/main` (0fd6141) and installed from PyPI, and this branch: 40 scenario runs (25 scenarios), each matching its reference outcome, 4 handovers, 26 metric series per backend, 56 settings and 10 options.
 
 - **Same:** the Dex state and exit code of every scenario on both backends; a switch-over in either direction changes nothing; every metric series and value compared; every variable name, alias, default and allowed value; every command line option.
 - **Fixed in dex-idp-manager** (found by the harness, with unit tests):

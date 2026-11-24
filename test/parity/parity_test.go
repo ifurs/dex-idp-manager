@@ -24,11 +24,42 @@ import (
 // intended lists the differences that are by design, keyed by
 // "<scenario>/<backend>/<aspect>"; the value says why. Everything else that
 // differs fails the test.
-var intended = map[string]string{
-	"config-ssm-relative/ssm/config-errors": "wording only: pydantic prefixes messages of custom validators with \"Value error, \"",
-	"config-bad-values/vault/config-errors": "dexus-vault validates its settings groups one after another and stops at the first group with errors, so it never reports DEX_TIMEOUT or METRICS_PORT here; dex-idp-manager reports every invalid setting at once. The SYNC_PRUNE message drops pydantic's \", unable to interpret input\"",
-	"config-bad-values/ssm/config-errors":   "as config-bad-values/vault",
-	"config-bad-vault/vault/config-errors":  "wording only: the VAULT_PROXIES message shows the expected JSON object",
+var intended = map[string]string{}
+
+// intendedProblems are configuration error differences that are by design,
+// keyed by "<scenario>/<backend>". The dex-idp-manager lines are pinned: any
+// other difference, or a change to these lines, fails.
+var intendedProblems = map[string]struct {
+	why  string
+	want []string
+}{
+	"config-ssm-relative/ssm": {
+		why:  "wording only: pydantic prefixes messages of custom validators with \"Value error, \"",
+		want: []string{"SSM_PATH: must start with '/', e.g. /dex/clients"},
+	},
+	"config-bad-values/vault": {
+		why:  "dexus-vault validates its settings groups one after another and stops at the first group with errors, so it never reports DEX_TIMEOUT or METRICS_PORT here; dex-idp-manager reports every invalid setting at once. The SYNC_PRUNE message drops pydantic's \", unable to interpret input\"",
+		want: badValuesProblems,
+	},
+	"config-bad-values/ssm": {why: "as config-bad-values/vault", want: badValuesProblems},
+	"config-bad-vault/vault": {
+		why: "wording only: the VAULT_PROXIES message shows the expected JSON object",
+		want: []string{
+			"VAULT_AUTH_METHOD: Input should be 'auto', 'approle', 'kubernetes', 'ldap', 'cert' or 'token'",
+			"VAULT_ENGINE: Input should be 'v1' or 'v2'",
+			`VAULT_PROXIES: Input should be a JSON object, e.g. {"https": "http://proxy:3128"}`,
+			"VAULT_REQUEST_TIMEOUT: Input should be greater than 0",
+		},
+	},
+}
+
+var badValuesProblems = []string{
+	"DEX_TIMEOUT: Input should be a valid number",
+	"LOG_FORMAT: Input should be 'text' or 'json'",
+	"LOG_LEVEL: Input should be 'DEBUG', 'INFO', 'WARNING', 'ERROR' or 'CRITICAL'",
+	"METRICS_PORT: Input should be a valid integer",
+	"SYNC_INTERVAL: Input should be greater than or equal to 1",
+	"SYNC_PRUNE: Input should be a valid boolean",
 }
 
 type scenario struct {
@@ -39,6 +70,7 @@ type scenario struct {
 	env     map[string]string
 	unset   []string // source variables removed from the environment
 	args    []string
+	want    *expect // dexus-vault's outcome on both backends, checked first
 }
 
 var fullClient = map[string]any{
@@ -58,6 +90,7 @@ var fullClient = map[string]any{
 var scenarios = []scenario{
 	{
 		name: "create",
+		want: want(0, "parity-full", "parity-min", "parity-pub"),
 		entries: []entry{
 			{key: "full", data: fullClient},
 			{key: "parity-min", data: map[string]any{"secret": "s-min"}},
@@ -66,6 +99,9 @@ var scenarios = []scenario{
 	},
 	{
 		name: "formats",
+		// rejected: a numeric secret (parity-num) and null values (parity-nulls);
+		// client_id is not an alias, so that client is named after its secret
+		want: want(0, "clientid", "parity-camel", "parity-csv", "parity-emptyid", "parity-jsonstr", "parity-pubcaps", "parity-pubstr", "parity-pubyes", "parity-spaces", "parity-typo"),
 		entries: []entry{
 			{key: "csv", data: map[string]any{"id": "parity-csv", "secret": "s-csv", "redirect_uris": "https://a/cb, https://b/cb", "trusted_peers": "x,y"}},
 			{key: "jsonstr", data: map[string]any{"id": "parity-jsonstr", "secret": "s-js", "redirect_uris": `["https://a/cb"]`, "allowed_connectors": `["mock"]`}},
@@ -83,6 +119,7 @@ var scenarios = []scenario{
 	},
 	{
 		name: "update",
+		want: want(0, "parity-clear", "parity-ext", "parity-order", "parity-pubflip", "parity-rotate", "parity-same", "parity-up"),
 		dex: []*dexapi.Client{
 			{Id: "parity-up", Secret: "s-up", Name: "Old", RedirectUris: []string{"https://a/cb"}},
 			{Id: "parity-rotate", Secret: "s-old", Name: "Rotate"},
@@ -104,6 +141,7 @@ var scenarios = []scenario{
 	},
 	{
 		name: "prune-prefix",
+		want: want(0, "other-app", "parity-excl", "parity-keep"),
 		dex: []*dexapi.Client{
 			{Id: "parity-keep", Secret: "s-keep"},
 			{Id: "parity-old", Secret: "s-old"},
@@ -115,12 +153,14 @@ var scenarios = []scenario{
 	},
 	{
 		name:    "prune-all",
+		want:    want(0, "parity-keep"),
 		dex:     []*dexapi.Client{{Id: "parity-keep", Secret: "s-keep"}, {Id: "a-other", Secret: "s-a"}, {Id: "b-other", Secret: "s-b", Public: true}},
 		entries: []entry{{key: "keep", data: map[string]any{"id": "parity-keep", "secret": "s-keep"}}},
 		args:    []string{"--prune"},
 	},
 	{
 		name: "prune-guards",
+		want: want(0, "parity-bad", "parity-dup", "parity-keep"),
 		dex: []*dexapi.Client{
 			{Id: "parity-bad", Secret: "s-bad"},
 			{Id: "parity-dup", Secret: "s-dup"},
@@ -137,11 +177,13 @@ var scenarios = []scenario{
 	},
 	{
 		name: "prune-empty-source",
+		want: want(0, "parity-a"),
 		dex:  []*dexapi.Client{{Id: "parity-a", Secret: "s-a"}},
 		env:  map[string]string{"SYNC_PRUNE": "true"},
 	},
 	{
 		name: "prune-only-invalid",
+		want: want(0), // shared behavior worth a decision, see README
 		dex:  []*dexapi.Client{{Id: "parity-a", Secret: "s-a"}},
 		entries: []entry{
 			{key: "bad", data: map[string]any{"id": "parity-bad"}},
@@ -150,6 +192,7 @@ var scenarios = []scenario{
 	},
 	{
 		name: "duplicates",
+		want: want(0, "parity-dup", "parity-fine"),
 		dex:  []*dexapi.Client{{Id: "parity-dup", Secret: "s-old", Name: "Old"}},
 		entries: []entry{
 			{key: "parity-dup", data: map[string]any{"secret": "s-a", "name": "A"}},
@@ -161,6 +204,7 @@ var scenarios = []scenario{
 	},
 	{
 		name: "invalid",
+		want: want(0, "parity-fine", "parity-nosecret"),
 		dex:  []*dexapi.Client{{Id: "parity-nosecret", Secret: "s-keep", Name: "Keep"}},
 		entries: []entry{
 			{key: "nosecret", data: map[string]any{"id": "parity-nosecret", "name": "changed"}},
@@ -175,6 +219,7 @@ var scenarios = []scenario{
 	},
 	{
 		name: "invalid-raw",
+		want: want(0, "parity-fine"),
 		only: "ssm",
 		entries: []entry{
 			{key: "notjson", raw: "not json"},
@@ -185,6 +230,7 @@ var scenarios = []scenario{
 	},
 	{
 		name: "dry-run",
+		want: want(0, "parity-gone", "parity-rotate", "parity-up"),
 		dex:  []*dexapi.Client{{Id: "parity-up", Secret: "s-up", Name: "Old"}, {Id: "parity-gone", Secret: "s-gone"}, {Id: "parity-rotate", Secret: "s-old"}},
 		entries: []entry{
 			{key: "new", data: map[string]any{"id": "parity-new", "secret": "s-new"}},
@@ -195,12 +241,14 @@ var scenarios = []scenario{
 	},
 	{
 		name:    "dry-run-env",
+		want:    want(0, "parity-gone"),
 		dex:     []*dexapi.Client{{Id: "parity-gone", Secret: "s-gone"}},
 		entries: []entry{{key: "new", data: map[string]any{"id": "parity-new", "secret": "s-new"}}},
 		env:     map[string]string{"SYNC_DRY_RUN": "yes", "SYNC_PRUNE": "on"},
 	},
 	{
 		name:    "no-prune-flag",
+		want:    want(0, "parity-gone", "parity-new"),
 		dex:     []*dexapi.Client{{Id: "parity-gone", Secret: "s-gone"}},
 		entries: []entry{{key: "new", data: map[string]any{"id": "parity-new", "secret": "s-new"}}},
 		env:     map[string]string{"SYNC_PRUNE": "true"},
@@ -208,21 +256,25 @@ var scenarios = []scenario{
 	},
 	{
 		name:  "config-missing",
+		want:  want(2),
 		only:  "vault",
 		unset: []string{"VAULT_MOUNT_POINT", "VAULT_CLIENTS_PATH"},
 	},
 	{
 		name:  "config-ssm-missing",
+		want:  want(2),
 		only:  "ssm",
 		unset: []string{"SSM_PATH"},
 	},
 	{
 		name: "config-ssm-relative",
+		want: want(2),
 		only: "ssm",
 		env:  map[string]string{"SSM_PATH": "dex/clients"},
 	},
 	{
 		name: "config-bad-values",
+		want: want(2),
 		env: map[string]string{
 			"SYNC_INTERVAL": "0", "LOG_LEVEL": "LOUD", "LOG_FORMAT": "xml", "DEX_TIMEOUT": "abc",
 			"SYNC_PRUNE": "maybe", "METRICS_PORT": "http",
@@ -230,15 +282,18 @@ var scenarios = []scenario{
 	},
 	{
 		name: "config-bad-vault",
+		want: want(2),
 		only: "vault",
 		env:  map[string]string{"VAULT_ENGINE": "v3", "VAULT_AUTH_METHOD": "magic", "VAULT_PROXIES": "nope", "VAULT_REQUEST_TIMEOUT": "0"},
 	},
 	{
 		name: "config-bad-backend",
+		want: want(2),
 		env:  map[string]string{"SECRETS_BACKEND": "consul"},
 	},
 	{
 		name: "config-lowercase-names",
+		want: want(0, "other", "parity-fine"),
 		only: "vault",
 		env:  map[string]string{"log_level": "debug", "sync_prune": "true", "sync_prune_prefix": "parity-"},
 		dex:  []*dexapi.Client{{Id: "parity-gone", Secret: "s-gone"}, {Id: "other", Secret: "s-o"}},
@@ -248,25 +303,52 @@ var scenarios = []scenario{
 	},
 	{
 		name: "dex-unreachable",
+		want: want(1),
 		env:  map[string]string{"DEX_GRPC_URL": "127.0.0.1:1", "DEX_MAX_RETRIES": "0"},
 	},
 	{
 		name: "vault-unreachable",
+		want: want(1),
 		only: "vault",
 		env:  map[string]string{"VAULT_ADDR": "http://127.0.0.1:1", "VAULT_MAX_RETRIES": "0"},
 	},
 	{
 		name:    "vault-bad-token",
+		want:    want(1),
 		only:    "vault",
 		env:     map[string]string{"VAULT_TOKEN": "not-a-token"},
 		entries: []entry{{key: "fine", data: map[string]any{"id": "parity-fine", "secret": "s-fine"}}},
 	},
 	{
 		name:    "vault-kv-v1-on-v2",
+		want:    want(0), // a v1 path on a v2 mount lists nothing: an empty source
 		only:    "vault",
 		env:     map[string]string{"VAULT_ENGINE": "v1"},
 		entries: []entry{{key: "fine", data: map[string]any{"id": "parity-fine", "secret": "s-fine"}}},
 	},
+}
+
+// expect is a scenario's reference outcome: the exit code and the client
+// ids left in Dex.
+type expect struct {
+	code int
+	ids  []string
+}
+
+func want(code int, ids ...string) *expect {
+	if ids == nil {
+		ids = []string{}
+	}
+	return &expect{code: code, ids: ids}
+}
+
+func sortedIDs(state map[string]map[string]any) []string {
+	ids := make([]string, 0, len(state))
+	for id := range state {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 func baseEnv() map[string]string {
@@ -360,7 +442,18 @@ func TestParity(t *testing.T) {
 					diffs = append(diffs, check(t, label+"/state", "Dex state differs:\n"+d))
 				}
 				if !reflect.DeepEqual(py.problems, gov.problems) {
-					diffs = append(diffs, check(t, label+"/config-errors", fmt.Sprintf("config errors differ:\n    dexus-vault:     %q\n    dex-idp-manager: %q", py.problems, gov.problems)))
+					message := fmt.Sprintf("config errors differ:\n    dexus-vault:     %q\n    dex-idp-manager: %q", py.problems, gov.problems)
+					if ip, ok := intendedProblems[label]; ok && reflect.DeepEqual(gov.problems, ip.want) {
+						diffs = append(diffs, "intended "+message+"\n      why: "+ip.why)
+					} else {
+						diffs = append(diffs, check(t, label+"/config-errors", message))
+					}
+				}
+				// the reference outcome: agreeing on a broken run is not parity
+				if s.want == nil {
+					t.Errorf("%s: no expected outcome; dexus-vault gave exit %d, clients %q", label, py.code, sortedIDs(py.state))
+				} else if py.code != s.want.code || !reflect.DeepEqual(sortedIDs(py.state), s.want.ids) {
+					t.Errorf("%s: dexus-vault gave exit %d, clients %q; expected exit %d, clients %q (environment problem, or a fixture changed)", label, py.code, sortedIDs(py.state), s.want.code, s.want.ids)
 				}
 				status := "same"
 				for _, d := range diffs {

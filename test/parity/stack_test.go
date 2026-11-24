@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"sort"
@@ -80,13 +82,22 @@ func dockerArgs(image string, environment map[string]string, extra ...string) []
 	return append(args, extra...)
 }
 
+var runs int
+
 // run starts the image once and waits for it to exit.
 func run(t *testing.T, image string, environment map[string]string, args ...string) runResult {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", dockerArgs(image, environment, append([]string{image}, args...)...)...)
+	runs++
+	name := fmt.Sprintf("parity-run-%d-%d", os.Getpid(), runs)
+	cmd := exec.CommandContext(ctx, "docker", dockerArgs(image, environment, append([]string{"--name", name, image}, args...)...)...)
 	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		// killing the docker client leaves the container running against Dex
+		_ = exec.Command("docker", "rm", "-f", name).Run()
+		t.Fatalf("docker run %s timed out:\n%s", image, out)
+	}
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
 		t.Fatalf("docker run %s: %v", image, err)
@@ -106,8 +117,29 @@ type dexClient struct {
 	api  dexapi.DexClient
 }
 
+// requireLocal stops the harness before it deletes anything outside the
+// local stack: every endpoint must be a loopback address.
+func requireLocal(t *testing.T) {
+	t.Helper()
+	for name, endpoint := range map[string]string{"PARITY_DEX_GRPC_URL": dexURL, "PARITY_VAULT_ADDR": vaultAddr, "PARITY_SSM_ENDPOINT": ssmEndpoint} {
+		hostport := endpoint
+		if u, err := url.Parse(endpoint); err == nil && u.Host != "" {
+			hostport = u.Host
+		}
+		host, _, err := net.SplitHostPort(hostport)
+		if err != nil {
+			host = hostport
+		}
+		ip := net.ParseIP(host)
+		if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			t.Fatalf("%s=%s is not a loopback address; the harness deletes every Dex client and only runs against deploy/local", name, endpoint)
+		}
+	}
+}
+
 func newDex(t *testing.T) *dexClient {
 	t.Helper()
+	requireLocal(t)
 	conn, err := grpc.NewClient(dexURL, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)

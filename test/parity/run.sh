@@ -2,7 +2,7 @@
 # Parity harness: runs the same scenarios through dexus-vault and
 # dex-idp-manager against the local stack and compares the results.
 #
-#   test/parity/run.sh                         # dexus-vault from PyPI (DEXUS_VAULT_VERSION, default 0.4.1)
+#   test/parity/run.sh                         # dexus-vault 0.4.1 from PyPI, hash-pinned
 #   DEXUS_VAULT_SRC=~/src/dexus-vault test/parity/run.sh   # dexus-vault built from a checkout
 #
 # It deletes every client in the local Dex and writes under secret/parity in
@@ -28,10 +28,8 @@ if [ -n "${DEXUS_VAULT_SRC:-}" ]; then
     docker build -q -f "$DEXUS_VAULT_SRC/docker/image/Dockerfile" -t dexus-vault:parity "$DEXUS_VAULT_SRC" >/dev/null
     py_source="$DEXUS_VAULT_SRC at $(git -C "$DEXUS_VAULT_SRC" describe --always --dirty 2>/dev/null || echo unknown)"
 else
-    version=${DEXUS_VAULT_VERSION:-0.4.1}
-    docker build -q --build-arg DEXUS_VAULT_VERSION="$version" -f test/parity/Dockerfile.dexus-vault \
-        -t dexus-vault:parity test/parity >/dev/null
-    py_source="PyPI dexus-vault==$version"
+    docker build -q -f test/parity/Dockerfile.dexus-vault -t dexus-vault:parity test/parity >/dev/null
+    py_source="PyPI dexus-vault==0.4.1 (test/parity/dexus-vault-requirements.txt)"
 fi
 docker build -q -t dex-idp-manager:parity . >/dev/null
 
