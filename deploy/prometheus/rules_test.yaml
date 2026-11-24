@@ -1,0 +1,104 @@
+# promtool unit tests for alerts.yaml and rename-shim.yaml:
+#   docker run --rm -v "$PWD/deploy/prometheus:/rules:ro" -w /rules --entrypoint promtool \
+#     prom/prometheus:v3.5.0 test rules rules_test.yaml
+rule_files:
+  - alerts.yaml
+  - rename-shim.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # a dexus-vault pod: its old names are published under the new ones and the
+  # new-name alerts fire for it
+  - interval: 1m
+    input_series:
+      - series: 'dexus_vault_last_success_timestamp_seconds{pod="dex-old"}'
+        values: "0x30"
+      - series: 'dexus_vault_syncs_total{pod="dex-old", result="failure"}'
+        values: "0+1x30"
+      - series: 'dexus_vault_build_info{pod="dex-old", version="0.4.1", backend="vault"}'
+        values: "1x30"
+    promql_expr_test:
+      - expr: dex_idp_manager_build_info
+        eval_time: 5m
+        exp_samples:
+          - labels: 'dex_idp_manager_build_info{pod="dex-old", version="0.4.1", backend="vault"}'
+            value: 1
+      - expr: rate(dex_idp_manager_syncs_total[5m])
+        eval_time: 10m
+        exp_samples:
+          - labels: '{pod="dex-old", result="failure"}'
+            value: 1.6666666666666666e-02
+    alert_rule_test:
+      - alertname: DexIdpManagerSyncStale
+        eval_time: 20m
+        exp_alerts:
+          - exp_labels: { severity: critical, pod: dex-old }
+            exp_annotations:
+              summary: "Dex clients have not been synced for over 10 minutes"
+              description: "dex-old: the last sync without errors was 20m 0s ago. Client changes in the backend are not reaching Dex. Check the sidecar logs for Vault/SSM or Dex errors."
+      - alertname: DexIdpManagerSyncFailing
+        eval_time: 30m
+        exp_alerts:
+          - exp_labels: { severity: warning, pod: dex-old }
+            exp_annotations:
+              summary: "Every dex-idp-manager sync in the last 15 minutes failed"
+              description: "dex-old: no successful sync in 15 minutes."
+
+  # a healthy dex-idp-manager pod: syncing every minute, nothing fires
+  - interval: 1m
+    input_series:
+      - series: 'dex_idp_manager_last_success_timestamp_seconds{pod="dex-new"}'
+        values: "0+60x60"
+      - series: 'dex_idp_manager_syncs_total{pod="dex-new", result="success"}'
+        values: "0+1x60"
+      - series: 'dex_idp_manager_client_operations_total{pod="dex-new", operation="create", status="ok"}'
+        values: "3x60"
+      - series: 'dex_idp_manager_clients{pod="dex-new"}'
+        values: "3x60"
+      - series: 'dex_idp_manager_invalid_secrets{pod="dex-new"}'
+        values: "0x60"
+    alert_rule_test:
+      - { alertname: DexIdpManagerSyncStale, eval_time: 60m }
+      - { alertname: DexIdpManagerSyncFailing, eval_time: 60m }
+      - { alertname: DexIdpManagerClientOperationsFailing, eval_time: 60m }
+      - { alertname: DexIdpManagerInvalidSecrets, eval_time: 60m }
+      - { alertname: DexIdpManagerNoClients, eval_time: 60m }
+
+  # failed deletes, invalid secrets and an empty backend
+  - interval: 1m
+    input_series:
+      - series: 'dex_idp_manager_last_success_timestamp_seconds{pod="dex-new"}'
+        values: "0+60x60"
+      - series: 'dex_idp_manager_client_operations_total{pod="dex-new", operation="delete", status="failed"}'
+        values: "0+1x60"
+      - series: 'dex_idp_manager_invalid_secrets{pod="dex-new"}'
+        values: "2x60"
+      - series: 'dex_idp_manager_clients{pod="dex-new"}'
+        values: "0x60"
+      - series: 'dex_idp_manager_invalid_secrets{pod="dex-empty"}'
+        values: "0x60"
+      - series: 'dex_idp_manager_clients{pod="dex-empty"}'
+        values: "0x60"
+    alert_rule_test:
+      - alertname: DexIdpManagerClientOperationsFailing
+        eval_time: 40m
+        exp_alerts:
+          - exp_labels: { severity: warning, pod: dex-new, operation: delete }
+            exp_annotations:
+              summary: "Dex rejects client delete operations"
+              description: "dex-new: 15 failed delete operations in 15 minutes. A static client from the Dex config cannot be deleted by pruning; exclude it with SYNC_PRUNE_EXCLUDE."
+      - alertname: DexIdpManagerInvalidSecrets
+        eval_time: 40m
+        exp_alerts:
+          - exp_labels: { severity: warning, pod: dex-new }
+            exp_annotations:
+              summary: "Invalid client definitions in the secret backend"
+              description: "dex-new: 2 secrets are not valid clients or define the same client id twice; those clients are left untouched. The sidecar log names the secrets and the fields."
+      - alertname: DexIdpManagerNoClients
+        eval_time: 40m
+        exp_alerts:
+          - exp_labels: { severity: info, pod: dex-empty }
+            exp_annotations:
+              summary: "The secret backend defines no Dex clients"
+              description: "dex-empty: the backend path is empty; pruning is skipped in that case."

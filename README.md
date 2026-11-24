@@ -229,7 +229,41 @@ With `SYNC_PRUNE=true`, Dex clients that are not in the backend are deleted. Dex
 | `dex_idp_manager_invalid_secrets` | gauge | invalid client definitions |
 | `dex_idp_manager_build_info{version, backend}` | gauge | build information |
 
-`/healthz` answers 200 while the process runs. `/readyz` answers 200 once a sync succeeded and as long as successes keep coming (within `3 × SYNC_INTERVAL + 60s`), 503 otherwise. Example alert: `time() - dex_idp_manager_last_success_timestamp_seconds > 600`.
+`sync_duration_seconds` uses the buckets dexus-vault used (0.005 to 10 seconds, including 0.075, 0.75 and 7.5).
+
+`/healthz` answers 200 while the process runs. `/readyz` answers 200 once a sync succeeded and as long as successes keep coming (within `3 × SYNC_INTERVAL + 60s`), 503 otherwise.
+
+### Alerts
+
+[deploy/prometheus/alerts.yaml](deploy/prometheus/alerts.yaml) has sample alerts: no successful sync for 10 minutes (`DexIdpManagerSyncStale`), every sync failing, Dex rejecting client operations, invalid client definitions, and an empty backend path. Load it as a Prometheus rule file or copy the groups into a `PrometheusRule`. [rules_test.yaml](deploy/prometheus/rules_test.yaml) holds promtool unit tests for them, which CI runs.
+
+### Renamed metrics: `dexus_vault_*` → `dex_idp_manager_*`
+
+Every dexus-vault metric exists under the new prefix with the same name, type, labels and buckets after it:
+
+| dexus-vault | dex-idp-manager |
+|:---|:---|
+| `dexus_vault_client_operations_total` | `dex_idp_manager_client_operations_total` |
+| `dexus_vault_syncs_total` | `dex_idp_manager_syncs_total` |
+| `dexus_vault_sync_duration_seconds` | `dex_idp_manager_sync_duration_seconds` |
+| `dexus_vault_last_sync_timestamp_seconds` | `dex_idp_manager_last_sync_timestamp_seconds` |
+| `dexus_vault_last_success_timestamp_seconds` | `dex_idp_manager_last_success_timestamp_seconds` |
+| `dexus_vault_clients` | `dex_idp_manager_clients` |
+| `dexus_vault_invalid_secrets` | `dex_idp_manager_invalid_secrets` |
+| `dexus_vault_build_info` | `dex_idp_manager_build_info` |
+
+To keep dashboards and alerts working while both run, write them for the new names and load [deploy/prometheus/rename-shim.yaml](deploy/prometheus/rename-shim.yaml): recording rules that copy each `dexus_vault_*` series to its `dex_idp_manager_*` name with the same labels. A pod runs one or the other, so the copies never collide with real series. Instead of the shim you can rename at scrape time, without the evaluation lag of recording rules:
+
+```yaml
+# scrape config (or ServiceMonitor/PodMonitor metricRelabelings)
+metric_relabel_configs:
+  - source_labels: [__name__]
+    regex: dexus_vault_(.+)
+    target_label: __name__
+    replacement: dex_idp_manager_$1
+```
+
+Remove the shim once `count({__name__=~"dexus_vault_.+"})` returns nothing. Graphs that span the switch show the old and the new series side by side; counters restart at 0 with the new pod either way.
 
 ## Local testing
 
