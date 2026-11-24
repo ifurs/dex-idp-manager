@@ -134,6 +134,7 @@ func Load(envFile string, overrides Overrides) (*Config, error) {
 
 	g := &cfg.General
 	g.SecretsBackend = r.choice("SECRETS_BACKEND", "vault", overrideString(overrides.Backend), "vault", "aws-ssm")
+	backendValid := len(r.problems) == 0
 	g.LogLevel = strings.ToUpper(r.choice("LOG_LEVEL", "INFO", overrideString(overrides.LogLevel), "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"))
 	g.LogFormat = r.choice("LOG_FORMAT", "text", overrideString(overrides.LogFormat), "text", "json")
 	interval := r.integer("SYNC_INTERVAL", 60, 1, overrides.Interval)
@@ -159,9 +160,13 @@ func Load(envFile string, overrides Overrides) (*Config, error) {
 	d.MaxRetries = r.integer("DEX_MAX_RETRIES", 20, 0, nil)
 	d.RetryWait = r.seconds("DEX_RETRY_WAIT", 3, false)
 
-	if g.SecretsBackend == "aws-ssm" {
+	switch {
+	case !backendValid:
+		// which source settings apply is unknown; reporting the missing
+		// Vault settings would only mislead
+	case g.SecretsBackend == "aws-ssm":
 		cfg.SSM = loadSSM(r)
-	} else {
+	default:
 		cfg.Vault = loadVault(r)
 	}
 

@@ -22,6 +22,10 @@ import (
 
 const namespace = "dex_idp_manager"
 
+// durationBuckets are the default buckets of Python's prometheus_client, the
+// ones dexus-vault exports, so queries that select an le value keep working.
+var durationBuckets = []float64{.005, .01, .025, .05, .075, .1, .25, .5, .75, 1, 2.5, 5, 7.5, 10}
+
 // Metrics records sync results.
 type Metrics struct {
 	interval    time.Duration
@@ -48,7 +52,7 @@ func New(interval time.Duration, internal bool, backend string) *Metrics {
 	info.WithLabelValues(version.Version, backend).Set(1)
 	m.operations = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: namespace, Name: "client_operations_total", Help: "Client operations applied to Dex"}, []string{"operation", "status"})
 	m.syncs = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: namespace, Name: "syncs_total", Help: "Sync runs by result"}, []string{"result"})
-	m.duration = prometheus.NewHistogram(prometheus.HistogramOpts{Namespace: namespace, Name: "sync_duration_seconds", Help: "Duration of a sync run"})
+	m.duration = prometheus.NewHistogram(prometheus.HistogramOpts{Namespace: namespace, Name: "sync_duration_seconds", Help: "Duration of a sync run", Buckets: durationBuckets})
 	m.lastSyncTime = prometheus.NewGauge(prometheus.GaugeOpts{Namespace: namespace, Name: "last_sync_timestamp_seconds", Help: "Time of the last sync run"})
 	m.lastOKTime = prometheus.NewGauge(prometheus.GaugeOpts{Namespace: namespace, Name: "last_success_timestamp_seconds", Help: "Time of the last sync run without errors"})
 	m.clients = prometheus.NewGauge(prometheus.GaugeOpts{Namespace: namespace, Name: "clients", Help: "Valid clients defined in the source"})
