@@ -12,3 +12,4 @@ deploy/local/.env.*
 .claude/worktrees/
 .claude/settings.local.json
 .claude/agent-memory-local/
+test/parity/out/

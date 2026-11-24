@@ -289,7 +289,10 @@ deploy/local/start.sh up && go test -tags integration ./test/integration/
 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run
 go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
 docker build -t dex-idp-manager .
+test/parity/run.sh                                     # same scenarios through dexus-vault and this, compared
 ```
+
+The [parity harness](test/parity/README.md) runs a scenario matrix (create, update, recreate, prune, duplicates, invalid secrets, dry-run, configuration errors; Vault and SSM) through the dexus-vault and dex-idp-manager images and compares the Dex client state, exit codes, configuration errors, metrics, settings and command line options. Its README lists the differences that are intended.
 
 The Dex API comes from the official module `github.com/dexidp/dex/api/v2`, pinned to the commit of the Dex v2.46.0 release, because the latest tagged module (`api/v2.4.0`) predates the v2.46 client fields.
 
@@ -309,8 +312,8 @@ Repository settings this relies on: a ruleset on `main` requiring pull requests,
 
 ## Migrating from dexus-vault
 
-- Environment variables, `.env` files, the client format and behavior are the same; swap the image.
-- Metric names change prefix: `dexus_vault_*` becomes `dex_idp_manager_*`, with the same names and labels after it.
+- Environment variables, `.env` files, command line options, the client format and behavior are the same; swap the image. The [parity harness](test/parity/README.md) checks this on every pull request and lists the few intended differences (mostly configuration error messages: all invalid settings are reported at once).
+- Metric names change prefix: `dexus_vault_*` becomes `dex_idp_manager_*`, with the same names, labels and histogram buckets after it. See [Renamed metrics](#renamed-metrics-dexus_vault_--dex_idp_manager_) for the recording-rule shim and sample alerts.
 - The JSON log format uses Go's standard fields (`time`, `level`, `msg`).
 - `INTERNAL_METRICS` exports Go runtime and process metrics instead of Python ones.
 - There is no PyPI package; use the image or a release binary.
