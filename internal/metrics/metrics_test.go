@@ -99,3 +99,22 @@ func TestOnlyGetIsServed(t *testing.T) {
 		t.Fatalf("POST got %d", resp.StatusCode)
 	}
 }
+
+// The buckets are dexus-vault's (prometheus_client defaults), so dashboards
+// and recording rules that select an le value keep working after the switch.
+func TestDurationBucketsMatchDexusVault(t *testing.T) {
+	m, base := serve(t)
+	m.Record(&syncer.Report{}, time.Millisecond)
+	_, body := get(t, base+"/metrics")
+	var got []string
+	for _, line := range strings.Split(body, "\n") {
+		if _, rest, ok := strings.Cut(line, `dex_idp_manager_sync_duration_seconds_bucket{le="`); ok {
+			le, _, _ := strings.Cut(rest, `"`)
+			got = append(got, le)
+		}
+	}
+	want := []string{"0.005", "0.01", "0.025", "0.05", "0.075", "0.1", "0.25", "0.5", "0.75", "1", "2.5", "5", "7.5", "10", "+Inf"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("buckets %v, want %v", got, want)
+	}
+}

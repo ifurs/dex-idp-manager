@@ -229,7 +229,41 @@ With `SYNC_PRUNE=true`, Dex clients that are not in the backend are deleted. Dex
 | `dex_idp_manager_invalid_secrets` | gauge | invalid client definitions |
 | `dex_idp_manager_build_info{version, backend}` | gauge | build information |
 
-`/healthz` answers 200 while the process runs. `/readyz` answers 200 once a sync succeeded and as long as successes keep coming (within `3 × SYNC_INTERVAL + 60s`), 503 otherwise. Example alert: `time() - dex_idp_manager_last_success_timestamp_seconds > 600`.
+`sync_duration_seconds` uses the buckets dexus-vault used (0.005 to 10 seconds, including 0.075, 0.75 and 7.5).
+
+`/healthz` answers 200 while the process runs. `/readyz` answers 200 once a sync succeeded and as long as successes keep coming (within `3 × SYNC_INTERVAL + 60s`), 503 otherwise.
+
+### Alerts
+
+[deploy/prometheus/alerts.yaml](deploy/prometheus/alerts.yaml) has sample alerts: no successful sync for 10 minutes (`DexIdpManagerSyncStale`), every sync failing, Dex rejecting client operations, invalid client definitions, and an empty backend path. Load it as a Prometheus rule file or copy the groups into a `PrometheusRule`. [rules_test.yaml](deploy/prometheus/rules_test.yaml) holds promtool unit tests for them, which CI runs.
+
+### Renamed metrics: `dexus_vault_*` → `dex_idp_manager_*`
+
+Every dexus-vault metric exists under the new prefix with the same name, type, labels and buckets after it:
+
+| dexus-vault | dex-idp-manager |
+|:---|:---|
+| `dexus_vault_client_operations_total` | `dex_idp_manager_client_operations_total` |
+| `dexus_vault_syncs_total` | `dex_idp_manager_syncs_total` |
+| `dexus_vault_sync_duration_seconds` | `dex_idp_manager_sync_duration_seconds` |
+| `dexus_vault_last_sync_timestamp_seconds` | `dex_idp_manager_last_sync_timestamp_seconds` |
+| `dexus_vault_last_success_timestamp_seconds` | `dex_idp_manager_last_success_timestamp_seconds` |
+| `dexus_vault_clients` | `dex_idp_manager_clients` |
+| `dexus_vault_invalid_secrets` | `dex_idp_manager_invalid_secrets` |
+| `dexus_vault_build_info` | `dex_idp_manager_build_info` |
+
+To keep dashboards and alerts working while both run, write them for the new names and load [deploy/prometheus/rename-shim.yaml](deploy/prometheus/rename-shim.yaml): recording rules that copy each `dexus_vault_*` series to its `dex_idp_manager_*` name with the same labels. A pod runs one or the other, so the copies never collide with real series. Instead of the shim you can rename at scrape time, without the evaluation lag of recording rules:
+
+```yaml
+# scrape config (or ServiceMonitor/PodMonitor metricRelabelings)
+metric_relabel_configs:
+  - source_labels: [__name__]
+    regex: dexus_vault_(.+)
+    target_label: __name__
+    replacement: dex_idp_manager_$1
+```
+
+Remove the shim once `count({__name__=~"dexus_vault_.+"})` returns nothing. Graphs that span the switch show the old and the new series side by side; counters restart at 0 with the new pod either way.
 
 ## Local testing
 
@@ -255,7 +289,10 @@ deploy/local/start.sh up && go test -tags integration ./test/integration/
 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run
 go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
 docker build -t dex-idp-manager .
+test/parity/run.sh                                     # same scenarios through dexus-vault and this, compared
 ```
+
+The [parity harness](test/parity/README.md) runs a scenario matrix (create, update, recreate, prune, duplicates, invalid secrets, dry-run, configuration errors; Vault and SSM) through the dexus-vault and dex-idp-manager images and compares the Dex client state, exit codes, configuration errors, metrics, settings and command line options. Its README lists the differences that are intended.
 
 The Dex API comes from the official module `github.com/dexidp/dex/api/v2`, pinned to the commit of the Dex v2.46.0 release, because the latest tagged module (`api/v2.4.0`) predates the v2.46 client fields.
 
@@ -275,8 +312,8 @@ Repository settings this relies on: a ruleset on `main` requiring pull requests,
 
 ## Migrating from dexus-vault
 
-- Environment variables, `.env` files, the client format and behavior are the same; swap the image.
-- Metric names change prefix: `dexus_vault_*` becomes `dex_idp_manager_*`, with the same names and labels after it.
+- Environment variables, `.env` files, command line options, the client format and behavior are the same; swap the image. The [parity harness](test/parity/README.md) checks this on every pull request and lists the few intended differences (mostly configuration error messages: all invalid settings are reported at once).
+- Metric names change prefix: `dexus_vault_*` becomes `dex_idp_manager_*`, with the same names, labels and histogram buckets after it. See [Renamed metrics](#renamed-metrics-dexus_vault_--dex_idp_manager_) for the recording-rule shim and sample alerts.
 - The JSON log format uses Go's standard fields (`time`, `level`, `msg`).
 - `INTERNAL_METRICS` exports Go runtime and process metrics instead of Python ones.
 - There is no PyPI package; use the image or a release binary.

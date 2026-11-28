@@ -70,6 +70,25 @@ jobs:
         if: failure()
         run: docker compose -f deploy/local/docker-compose.yaml logs
 
+  parity:
+    name: Parity with dexus-vault
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Prometheus alert and rename-shim rules (promtool)
+        run: >-
+          docker run --rm -v "$PWD/deploy/prometheus:/rules:ro" -w /rules --entrypoint promtool
+          prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+          test rules rules_test.yaml
+      # dexus-vault comes from PyPI: its repository is private
+      - name: Same scenarios through dexus-vault and dex-idp-manager
+        run: test/parity/run.sh
+
   build:
     name: Build and scan the image
     runs-on: ubuntu-24.04

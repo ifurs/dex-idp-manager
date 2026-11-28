@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -231,5 +232,21 @@ func TestProxies(t *testing.T) {
 	t.Setenv("VAULT_PROXIES", `{"https": "http://proxy:3128"}`)
 	if got := mustLoad(t).Vault.Proxies; got["https"] != "http://proxy:3128" {
 		t.Fatalf("got %v", got)
+	}
+}
+
+// An unknown backend leaves open which source settings apply, so their
+// absence must not be reported (dexus-vault reports only SECRETS_BACKEND).
+func TestUnknownBackendReportsOnlyTheBackend(t *testing.T) {
+	clean(t)
+	t.Setenv("SECRETS_BACKEND", "consul")
+	_, err := Load("", Overrides{})
+	var cfgErr *Error
+	if !errors.As(err, &cfgErr) {
+		t.Fatalf("got %v, want a configuration error", err)
+	}
+	want := []string{"SECRETS_BACKEND: Input should be 'vault' or 'aws-ssm'"}
+	if !reflect.DeepEqual(cfgErr.Problems, want) {
+		t.Fatalf("problems %q, want %q", cfgErr.Problems, want)
 	}
 }

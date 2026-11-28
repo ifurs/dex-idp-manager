@@ -1,0 +1,70 @@
+# Sample alerts for dex-idp-manager. Load as a Prometheus rule file, or put
+# the groups into a PrometheusRule (prometheus-operator) spec.
+#
+# They use the dex_idp_manager_* names. While dexus-vault deployments still
+# run, load rename-shim.yaml as well and these alerts cover both.
+# Thresholds assume the default SYNC_INTERVAL of 60 seconds; tune them.
+groups:
+  - name: dex-idp-manager
+    rules:
+      - alert: DexIdpManagerSyncStale
+        # also fires when the sidecar never had a successful sync since it
+        # started (the gauge stays 0)
+        expr: time() - max by (namespace, pod, instance) (dex_idp_manager_last_success_timestamp_seconds) > 600
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Dex clients have not been synced for over 10 minutes"
+          description: >-
+            {{ $labels.pod }}{{ $labels.instance }}: the last sync without errors was
+            {{ $value | humanizeDuration }} ago. Client changes in the backend are not
+            reaching Dex. Check the sidecar logs for Vault/SSM or Dex errors.
+
+      - alert: DexIdpManagerSyncFailing
+        expr: sum by (namespace, pod, instance) (increase(dex_idp_manager_syncs_total{result="failure"}[15m])) > 0
+          unless sum by (namespace, pod, instance) (increase(dex_idp_manager_syncs_total{result="success"}[15m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Every dex-idp-manager sync in the last 15 minutes failed"
+          description: "{{ $labels.pod }}{{ $labels.instance }}: no successful sync in 15 minutes."
+
+      - alert: DexIdpManagerClientOperationsFailing
+        expr: sum by (namespace, pod, instance, operation) (increase(dex_idp_manager_client_operations_total{status="failed"}[15m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Dex rejects client {{ $labels.operation }} operations"
+          description: >-
+            {{ $labels.pod }}{{ $labels.instance }}: {{ $value | humanize }} failed
+            {{ $labels.operation }} operations in 15 minutes. A static client from the
+            Dex config cannot be deleted by pruning; exclude it with SYNC_PRUNE_EXCLUDE.
+
+      - alert: DexIdpManagerInvalidSecrets
+        expr: max by (namespace, pod, instance) (dex_idp_manager_invalid_secrets) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Invalid client definitions in the secret backend"
+          description: >-
+            {{ $labels.pod }}{{ $labels.instance }}: {{ $value }} secrets are not valid
+            clients or define the same client id twice; those clients are left untouched.
+            The sidecar log names the secrets and the fields.
+
+      - alert: DexIdpManagerNoClients
+        # usually a wrong VAULT_CLIENTS_PATH / SSM_PATH or missing list permission;
+        # the gauges are only meaningful after a successful sync (a sync that
+        # fails early leaves them at 0, DexIdpManagerSyncStale covers that)
+        expr: max by (namespace, pod, instance) (dex_idp_manager_clients) == 0
+          and max by (namespace, pod, instance) (dex_idp_manager_invalid_secrets) == 0
+          and max by (namespace, pod, instance) (dex_idp_manager_last_success_timestamp_seconds) > 0
+        for: 30m
+        labels:
+          severity: info
+        annotations:
+          summary: "The secret backend defines no Dex clients"
+          description: "{{ $labels.pod }}{{ $labels.instance }}: the backend path is empty; pruning is skipped in that case."

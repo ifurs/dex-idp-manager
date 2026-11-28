@@ -1,0 +1,37 @@
+# Recording rules that publish dexus-vault's metrics under the
+# dex_idp_manager_* names, with the same labels, so dashboards and alerts
+# (alerts.yaml) written for dex-idp-manager also cover deployments that still
+# run dexus-vault. Remove this file once no dexus-vault is left:
+#   count({__name__=~"dexus_vault_.+"}) must return nothing.
+#
+# The copies lag the source series by up to one rule evaluation interval.
+# Rather than recording rules, the scrape config can rename at ingestion,
+# without lag (see the README, "Metrics and probes"):
+#   metric_relabel_configs:
+#     - source_labels: [__name__]
+#       regex: dexus_vault_(.+)
+#       target_label: __name__
+#       replacement: dex_idp_manager_$1
+groups:
+  - name: dexus-vault-rename-shim
+    rules:
+      - record: dex_idp_manager_client_operations_total
+        expr: dexus_vault_client_operations_total
+      - record: dex_idp_manager_syncs_total
+        expr: dexus_vault_syncs_total
+      - record: dex_idp_manager_sync_duration_seconds_bucket
+        expr: dexus_vault_sync_duration_seconds_bucket
+      - record: dex_idp_manager_sync_duration_seconds_sum
+        expr: dexus_vault_sync_duration_seconds_sum
+      - record: dex_idp_manager_sync_duration_seconds_count
+        expr: dexus_vault_sync_duration_seconds_count
+      - record: dex_idp_manager_last_sync_timestamp_seconds
+        expr: dexus_vault_last_sync_timestamp_seconds
+      - record: dex_idp_manager_last_success_timestamp_seconds
+        expr: dexus_vault_last_success_timestamp_seconds
+      - record: dex_idp_manager_clients
+        expr: dexus_vault_clients
+      - record: dex_idp_manager_invalid_secrets
+        expr: dexus_vault_invalid_secrets
+      - record: dex_idp_manager_build_info
+        expr: dexus_vault_build_info

@@ -1,4 +1,7 @@
 version: "2"
+run:
+  # lint the parity harness (test/parity) too
+  build-tags: [parity]
 linters:
   default: standard
   enable:
