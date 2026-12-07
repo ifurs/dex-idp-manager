@@ -4,7 +4,7 @@ All notable changes to dex-idp-manager. The format follows [Keep a Changelog](ht
 
 ## [Unreleased]
 
-## [1.0.0] - YYYY-MM-DD
+## [1.0.0] - 2026-12-07
 
 First release. dex-idp-manager is the Go successor of [dexus-vault](https://github.com/ifurs/dexus-vault) 0.4.1 and a drop-in replacement for it: same environment variables, `.env` files, command line options, client format and behavior. Migrating: README, "Migrating from dexus-vault".
 
